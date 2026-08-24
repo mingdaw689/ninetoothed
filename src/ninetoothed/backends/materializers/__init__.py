@@ -11,6 +11,10 @@ def create_default_registry() -> MaterializerRegistry:
 
     registry = MaterializerRegistry()
     registry.register(TritonMaterializer())
+    # 新增：注册 TRITON_CPU 的 materializer。
+    # 复用 TritonMaterializer 的物化逻辑（CPU 与 GPU 生成代码结构一致），
+    # 仅通过 target 参数区分，运行时由生成代码中的条件导入选择 triton_cpu。
+    registry.register(TritonMaterializer(target=Target.TRITON_CPU))
     registry.register(CudaMaterializer())
     registry.register(TileLangMaterializer())
 

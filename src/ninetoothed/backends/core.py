@@ -9,7 +9,16 @@ from ninetoothed.ir import Kernel
 
 
 class Target(str, Enum):
+    """支持的后端目标枚举。
+
+    TRITON: 标准 Triton GPU 后端
+    TRITON_CPU: Triton CPU 后端（使用 triton_cpu 包）
+    TILELANG: TileLang 后端
+    CUDA: 原生 CUDA 后端
+    """
+
     TRITON = "triton"
+    TRITON_CPU = "triton_cpu"  # 新增：CPU 后端支持
     TILELANG = "tilelang"
     CUDA = "cuda"
 
@@ -17,6 +26,7 @@ class Target(str, Enum):
 _CANONICAL_BACKEND_NAMES = {
     None: Target.TRITON,
     "triton": Target.TRITON,
+    "triton_cpu": Target.TRITON_CPU,  # 新增：支持 triton_cpu 字符串映射
     "tilelang": Target.TILELANG,
     "cuda": Target.CUDA,
 }

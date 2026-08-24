@@ -44,7 +44,18 @@ _TRITON_LOADER_PATTERN = re.compile(
 
 
 class TritonMaterializer(Materializer):
+    # 默认绑定到 GPU Triton 后端；实例化时可通过 target 参数改为 TRITON_CPU
     target = Target.TRITON
+
+    def __init__(self, target: Target = Target.TRITON):
+        """初始化 Triton materializer。
+
+        Args:
+            target: 绑定的后端目标，默认为 TRITON (GPU)。
+                    传入 Target.TRITON_CPU 可复用同一套物化逻辑处理 CPU 后端，
+                    因为 CPU 与 GPU 生成的代码结构一致，只是运行时导入模块不同。
+        """
+        self.target = target
 
     def jit_materialize(self, compilation, *, output_dir=None):
         del output_dir
@@ -157,6 +168,7 @@ def _materialize(compilation):
                 specs=compilation.kernel.tensors,
                 prepare_invocation=_triton_prepare_invocation(launch, kernel),
                 validate_bindings=validate_bindings,
+                backend=compilation.artifact.backend,  # 新增：传递 backend 用于设备验证
             )
         )
 
@@ -203,6 +215,7 @@ def _candidate_launch(compilation, launch, kernel, candidate, validate_bindings)
         binding_overrides=meta_values,
         prepare_invocation=_triton_prepare_invocation(function, kernel),
         validate_bindings=validate_bindings,
+        backend=compilation.artifact.backend,  # 新增：传递 backend 用于设备验证
     )
 
 

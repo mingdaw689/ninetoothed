@@ -24,6 +24,13 @@ def jit(
         )
 
     def wrapper(application):
+        # 防御：自适应分发（backend=None）仅支持 JIT 模式
+        if backend is None and caller != "torch":
+            raise ValueError(
+                "自适应分发（默认行为，backend=None）仅支持 JIT 模式（caller='torch'）。"
+                "对于 AOT 编译（caller='cuda'），请显式指定 backend='triton' 或 backend='triton_cpu'。"
+            )
+
         return DEFAULT_COMPILER.materialize(
             CompileRequest(
                 application=application,

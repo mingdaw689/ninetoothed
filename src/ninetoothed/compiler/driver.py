@@ -68,6 +68,38 @@ class Compiler:
         return _compile_kernel(request)
 
     def materialize(self, request, *, output_dir=None, mode="jit"):
+        """将编译请求物化为可调用的 Handle。
+
+        Args:
+            request: CompileRequest 或 Compilation 对象
+            output_dir: 可选的输出目录
+            mode: "jit" 或 "aot"
+
+        Returns:
+            - AdaptiveHandle：如果 backend=None（自适应分发）
+            - Handle：如果显式指定了 backend（单后端）
+
+        自适应分发说明：
+            当 backend=None 时，返回 AdaptiveHandle，它会在运行时检测输入 tensor
+            的设备类型，并自动选择对应的后端（CPU → triton_cpu，GPU → triton）。
+        """
+        # 解析 backend 参数（可能返回 None 表示自适应分发）
+        target = resolve_target(request.backend)
+
+        if target is None:
+            # 自适应分发模式：运行时根据输入设备选择后端
+            if mode != "jit":
+                raise ValueError(
+                    "自适应分发（默认行为，backend=None）仅支持 JIT 模式（caller='torch'）。"
+                    "对于 AOT 编译，请显式指定 backend='triton' 或 backend='triton_cpu'。"
+                )
+
+            # 导入 AdaptiveHandle 并返回
+            from ninetoothed.compiler.runtime import AdaptiveHandle
+
+            return AdaptiveHandle(request, output_dir=output_dir)
+
+        # 单后端模式（显式指定了 backend）：保持原有行为
         compilation = (
             request if isinstance(request, Compilation) else self.compile(request)
         )
@@ -79,9 +111,30 @@ class Compiler:
 DEFAULT_COMPILER = Compiler()
 
 
-def resolve_target(backend: Target | str | None) -> Target:
+def resolve_target(backend: Target | str | None) -> Target | None:
+    """将 backend 参数解析为 Target 枚举，或返回 None 以触发自适应分发。
+
+    Args:
+        backend: 后端标识符（Target 枚举、字符串或 None）
+
+    Returns:
+        - Target 枚举：如果 backend 是显式指定的（字符串或 Target）
+        - None：如果 backend=None 且没有设置环境变量（触发自适应分发）
+
+    自适应分发说明：
+        当返回 None 时，编译器会创建一个能在运行时根据输入 tensor 设备类型
+        自动选择 CPU 或 GPU 后端的 AdaptiveHandle。
+    """
     if backend is None:
-        backend = os.environ.get("NINETOOTHED_BACKEND")
+        # 检查环境变量 NINETOOTHED_BACKEND
+        env_backend = os.environ.get("NINETOOTHED_BACKEND")
+        if env_backend is not None:
+            # 环境变量指定了后端，使用该后端
+            return normalize_target(env_backend)
+        # backend=None 且无环境变量 → 自适应分发
+        return None
+
+    # 显式指定了 backend，规范化为 Target 枚举
     return normalize_target(backend)
 
 
@@ -138,6 +191,13 @@ def make(
     **backend_options,
 ):
     """Arrange, compile, and materialize a NineToothed application."""
+    # 防御：自适应分发（backend=None）仅支持 JIT 模式
+    if backend is None and caller != "torch":
+        raise ValueError(
+            "自适应分发（默认行为，backend=None）仅支持 JIT 模式（caller='torch'）。"
+            "对于 AOT 编译（caller='cuda'），请显式指定 backend='triton' 或 backend='triton_cpu'。"
+        )
+
     mode = "jit" if caller == "torch" else "aot"
 
     return DEFAULT_COMPILER.materialize(
@@ -256,6 +316,14 @@ def _compile_kernel(request: CompileRequest) -> Compilation:
         )
 
     target = resolve_target(request.backend)
+
+    # 防御：target=None 应该被 Compiler.materialize() 拦截，不应该到达这里
+    if target is None:
+        raise ValueError(
+            "内部错误：backend=None（自适应分发）应该在 Compiler.materialize() 中被拦截，"
+            "不应该到达 _compile_kernel()。这可能是编译器内部的错误。"
+        )
+
     _validate_tuning_options(target, request)
     specialization_values = dict(request.specialization_values or {})
 
