@@ -88,52 +88,16 @@ class Handle:
 
 
 class AdaptiveHandle:
-    """自适应 Handle，根据运行时输入 tensor 的设备类型自动选择后端。
-
-    该类实现了运行时设备分发：在第一次调用时根据输入 tensor 的设备类型
-    （CPU 或 GPU）延迟编译对应的后端，并缓存编译结果供后续调用复用。
-
-    支持的设备类型：
-        - "cpu": 使用 triton_cpu 后端
-        - "cuda": 使用 triton 后端
-
-    特性：
-        - 懒编译：仅在首次使用特定设备时编译对应后端
-        - 缓存复用：后续调用直接使用已编译的后端（无额外开销）
-        - 透明切换：同一个 kernel 对象可处理 CPU 和 GPU tensor
-    """
-
     def __init__(self, request, output_dir=None):
-        """初始化自适应 Handle。
-
-        Args:
-            request: CompileRequest 对象，backend 应为 None
-            output_dir: 可选的输出目录
-        """
-        self._request = request  # 保存原始编译请求
+        self._request = request  
         self._output_dir = output_dir
-        self._handles = {}  # {device_type: Handle} - 延迟编译和缓存
-
-        # 设备类型到后端的映射
+        self._handles = {}  
         self._device_backend_map = {
-            "cpu": Target.TRITON_CPU,   # CPU tensor → triton_cpu 后端
-            "cuda": Target.TRITON,      # GPU tensor → triton 后端
+            "cpu": Target.TRITON_CPU,   
+            "cuda": Target.TRITON,      
         }
 
     def _detect_device(self, args, kwargs):
-        """检测参数中第一个 tensor 的设备类型。
-
-        Args:
-            args: 位置参数
-            kwargs: 关键字参数
-
-        Returns:
-            str: 设备类型（"cpu" 或 "cuda"）
-
-        Raises:
-            ValueError: 如果参数中没有找到带有 device 属性的对象
-        """
-        # 在位置参数中搜索第一个带 device 属性的对象
         for arg in args:
             device = getattr(arg, "device", None)
             if device is not None:
@@ -141,7 +105,6 @@ class AdaptiveHandle:
                 if device_type is not None:
                     return device_type
 
-        # 在关键字参数中搜索第一个带 device 属性的对象
         for value in kwargs.values():
             device = getattr(value, "device", None)
             if device is not None:
@@ -149,118 +112,58 @@ class AdaptiveHandle:
                 if device_type is not None:
                     return device_type
 
-        # 没有找到任何 tensor
         raise ValueError(
-            "无法确定设备类型：参数中未找到 torch.Tensor。"
-            "自适应分发需要至少一个 tensor 参数来检测设备类型。"
+            "Unable to determine device type: torch.Tensor not found in parameters."
+            "Adaptive distribution requires at least one tensor parameter to detect device types."
         )
 
     def _compile_for_device(self, device_type):
-        """为指定设备类型延迟编译并缓存后端。
-
-        Args:
-            device_type: 设备类型字符串（"cpu" 或 "cuda"）
-
-        Returns:
-            Handle: 编译好的单后端 Handle
-
-        Raises:
-            ValueError: 如果设备类型不支持
-        """
-        # 检查是否已经编译过该设备的后端
         if device_type in self._handles:
             return self._handles[device_type]
 
-        # 查找设备类型对应的后端
         backend = self._device_backend_map.get(device_type)
         if backend is None:
             supported = list(self._device_backend_map.keys())
             raise ValueError(
-                f"不支持的设备类型 '{device_type}' 用于自适应分发。"
-                f"支持的设备类型：{supported}"
+                f"Unsupported '{device_type}' for Adaptive distribution."
+                f"Supported device type: {supported}"
             )
 
-        # 创建指定了 backend 的特化请求
         specialized_request = replace(self._request, backend=backend)
 
-        # 使用标准编译流程编译
         from ninetoothed.compiler.driver import DEFAULT_COMPILER
 
         compilation = DEFAULT_COMPILER.compile(specialized_request)
         handle = materialize(compilation, output_dir=self._output_dir, mode="jit")
 
-        # 缓存编译结果
         self._handles[device_type] = handle
         return handle
 
     def __call__(self, *args, **kwargs):
-        """调用 kernel，自动根据输入设备分发到对应后端。
-
-        Args:
-            *args: 传递给 kernel 的位置参数
-            **kwargs: 传递给 kernel 的关键字参数
-
-        Returns:
-            kernel 执行结果
-
-        工作流程：
-            1. 检测第一个 tensor 参数的设备类型
-            2. 如果该设备的后端尚未编译，则延迟编译
-            3. 调用对应后端的 Handle
-        """
-        # 检测设备类型
         device_type = self._detect_device(args, kwargs)
 
-        # 获取或编译该设备的后端
         handle = self._handles.get(device_type)
         if handle is None:
             handle = self._compile_for_device(device_type)
 
-        # 分发到对应的后端执行
         return handle(*args, **kwargs)
 
     @property
     def kernel_cpu(self):
-        """访问或编译 CPU 后端（用于测试/内省）。
-
-        Returns:
-            Handle: CPU 后端的 Handle
-        """
         return self._handles.get("cpu") or self._compile_for_device("cpu")
 
     @property
     def kernel_gpu(self):
-        """访问或编译 GPU 后端（用于测试/内省）。
-
-        Returns:
-            Handle: GPU 后端的 Handle
-        """
         return self._handles.get("cuda") or self._compile_for_device("cuda")
 
     def warmup(self, device_type=None):
-        """预编译后端（可选，避免首次调用开销）。
-
-        Args:
-            device_type: 要预编译的设备类型
-                - None: 编译所有支持的后端
-                - "cpu": 仅编译 CPU 后端
-                - "cuda": 仅编译 GPU 后端
-
-        Returns:
-            self: 支持链式调用
-
-        Raises:
-            ValueError: 如果 device_type 无效
-        """
         if device_type is None:
-            # 编译所有支持的后端
             for dt in self._device_backend_map:
                 self._compile_for_device(dt)
         elif device_type in self._device_backend_map:
-            # 编译指定的后端
             self._compile_for_device(device_type)
         else:
-            raise ValueError(f"无效的 device_type: {device_type}")
+            raise ValueError(f"Invalid device_type: {device_type}")
 
         return self
 
@@ -273,7 +176,6 @@ def materialize(
 ) -> Handle:
     target = compilation.artifact.backend
 
-    # TRITON 和 TRITON_CPU 都使用非延迟物化路径
     if target not in (Target.TRITON, Target.TRITON_CPU) and _requires_runtime_specialization(
         compilation
     ):
@@ -1163,28 +1065,13 @@ def _runtime_wrapper(
     binding_overrides=None,
     prepare_invocation=None,
     validate_bindings=None,
-    backend=None,  # 新增：后端类型参数用于设备验证
+    backend=None,
 ):
-    """创建运行时包装器。
-
-    Args:
-        function: 要包装的函数
-        abi: 启动 ABI
-        low_level: 是否使用底层绑定
-        specs: 参数规范
-        binding_overrides: 绑定覆盖
-        prepare_invocation: 调用准备函数
-        validate_bindings: 绑定验证函数
-        backend: 后端类型，用于设备兼容性验证
-
-    Returns:
-        包装后的函数
-    """
     overrides = dict(binding_overrides or {})
 
     def prepare(args, kwargs, *, public=None):
         if public is None:
-            public = _public_values(abi, args, kwargs, specs=specs, backend=backend)  # 传递 backend
+            public = _public_values(abi, args, kwargs, specs=specs, backend=backend)
 
         bound_public = dict(public) | overrides
 
@@ -1283,7 +1170,7 @@ def _runtime_wrapper(
         return _first_output_from_call(abi, args, kwargs)
 
     def launch(*args, **kwargs):
-        public = _public_values(abi, args, kwargs, specs=specs, backend=backend)  # 传递 backend
+        public = _public_values(abi, args, kwargs, specs=specs, backend=backend)
         bound_public = dict(public) | overrides
 
         if validate_bindings is not None:
@@ -1318,21 +1205,6 @@ def _runtime_wrapper(
 def _public_values(
     abi: LaunchABI, args, kwargs, *, specs=(), backend=None
 ) -> dict[str, Any]:
-    """解析并验证公共参数值。
-
-    Args:
-        abi: 启动 ABI
-        args: 位置参数
-        kwargs: 关键字参数
-        specs: 参数规范
-        backend: 后端类型（可选），用于设备兼容性验证
-
-    Returns:
-        参数名到值的映射
-
-    Raises:
-        TypeError: 当参数不符合规范时
-    """
     if len(args) > len(abi.public_args):
         raise TypeError(f"Expected at most {len(abi.public_args)} arguments.")
 
@@ -1361,7 +1233,7 @@ def _public_values(
     if missing:
         raise TypeError(f"Missing kernel arguments: {', '.join(missing)}.")
 
-    _validate_runtime_values(values, specs, backend)  # 传递 backend
+    _validate_runtime_values(values, specs, backend)
 
     return values
 
@@ -1377,13 +1249,6 @@ def _filter_runtime_kwargs(abi: LaunchABI, kwargs) -> dict[str, Any]:
 
 
 def _validate_runtime_values(values, specs, backend=None) -> None:
-    """验证运行时参数值。
-
-    Args:
-        values: 参数名到值的映射
-        specs: 参数规范列表
-        backend: 后端类型（可选），用于设备兼容性验证
-    """
     expected_device = None
 
     for spec in specs:
@@ -1398,20 +1263,6 @@ def _validate_runtime_values(values, specs, backend=None) -> None:
 
 
 def _validate_tensor_contract(spec, value, expected_device, backend=None):
-    """验证张量参数的形状和设备类型。
-
-    Args:
-        spec: 参数规范
-        value: 实际传入的张量值
-        expected_device: 期望的设备（用于确保所有张量在同一设备）
-        backend: 后端类型（Target 枚举），用于验证设备兼容性
-
-    Returns:
-        更新后的 expected_device
-
-    Raises:
-        TypeError: 当张量形状、设备类型不符合要求时
-    """
     source_ndim = int(spec.attrs.get("source_ndim", spec.ndim))
 
     if source_ndim == 0:
@@ -1449,9 +1300,7 @@ def _validate_tensor_contract(spec, value, expected_device, backend=None):
 
     device_type = getattr(device, "type", str(device).split(":")[0])
 
-    # 设备兼容性验证：如果提供了 backend，检查设备类型是否匹配
     if backend is not None:
-        # 设备类型到允许的后端的映射
         DEVICE_BACKEND_MAP = {
             "cuda": {Target.TRITON, Target.CUDA, Target.TILELANG},
             "cpu": {Target.TRITON_CPU},
@@ -1472,7 +1321,6 @@ def _validate_tensor_contract(spec, value, expected_device, backend=None):
                 f"Device '{device_type}' requires one of: {', '.join(b.value for b in allowed_backends)}"
             )
     else:
-        # 向后兼容：如果没有提供 backend，保持原有的 CUDA-only 检查
         if device_type != "cuda":
             raise TypeError(f"Kernel argument `{spec.name}` must be on a CUDA device.")
 
@@ -1708,7 +1556,7 @@ def _built_manifest(compilation, cache_key, source, library):
 
 __all__ = [
     "Handle",
-    "AdaptiveHandle",  # 新增：自适应 Handle，支持运行时设备分发
+    "AdaptiveHandle",
     "KernelLaunchError",
     "import_python_module",
     "load_built_artifact",

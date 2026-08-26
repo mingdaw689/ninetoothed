@@ -34,11 +34,11 @@ def register_passes(registry: "Registry") -> None:
     from ninetoothed.backends.tilelang import register_ssa_passes as register_tilelang
     from ninetoothed.backends.triton import register_ssa_passes as register_triton
     from ninetoothed.backends.triton_cpu import (
-        register_ssa_passes as register_triton_cpu,  # 新增：导入 CPU passes
+        register_ssa_passes as register_triton_cpu,
     )
 
     register_triton(registry)
-    register_triton_cpu(registry)  # 新增：注册 CPU backend passes
+    register_triton_cpu(registry)
     register_cuda(registry)
     register_tilelang(registry)
     _validate_backend_pass_contracts(registry)

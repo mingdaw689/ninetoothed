@@ -507,7 +507,6 @@ def _render_access_expression(expression, replacements) -> str:
 
 TARGET = TritonTarget()
 
-# CPU 后端的目标配置，使用相同的 Triton 语法但针对 CPU 执行
 TARGET_CPU = TritonTarget(backend=Target.TRITON_CPU)
 
 

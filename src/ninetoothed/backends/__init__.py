@@ -18,11 +18,11 @@ def create_default_registry() -> Registry:
     from ninetoothed.backends.cuda import CudaBackend
     from ninetoothed.backends.tilelang import TileLangBackend
     from ninetoothed.backends.triton import TritonBackend
-    from ninetoothed.backends.triton_cpu import TritonCPUBackend  # 新增：导入 CPU 后端
+    from ninetoothed.backends.triton_cpu import TritonCPUBackend
 
     registry = Registry()
     registry.register(TritonBackend())
-    registry.register(TritonCPUBackend())  # 新增：注册 CPU 后端
+    registry.register(TritonCPUBackend())
     registry.register(TileLangBackend())
     registry.register(CudaBackend())
 
