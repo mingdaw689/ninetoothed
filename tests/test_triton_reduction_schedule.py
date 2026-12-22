@@ -11,7 +11,11 @@ from ninetoothed.compiler import (
     load_built_artifact,
     make,
 )
-from ninetoothed.compiler.reductions import analyze_reductions
+from ninetoothed.compiler.reduction_geometry import _row_tile_padding
+from ninetoothed.compiler.reductions import (
+    _compatible_row_vector_store_shapes,
+    analyze_reductions,
+)
 from ninetoothed.ir import ssa
 from tests.utils import get_available_devices
 
@@ -66,6 +70,12 @@ def _too_wide_arrangement(x, out):
 
 
 def _row_normalize(x, out):
+    maximum = ntl.max(x, axis=1)
+    numerator = ntl.exp(x - maximum[:, None])
+    out = numerator / ntl.sum(numerator, axis=1)[:, None]  # noqa: F841
+
+
+def _masked_row_normalize(x, out):
     maximum = ntl.max(x, axis=1)
     numerator = ntl.exp(x - maximum[:, None])
     out = numerator / ntl.sum(numerator, axis=1)[:, None]  # noqa: F841
@@ -174,6 +184,22 @@ def test_reduction_domain_selects_triton_row_vector_schedule():
     assert "tl.max(" in compilation.artifact.primary_source
     assert "tl.sum(" in compilation.artifact.primary_source
     assert "for v" not in compilation.artifact.primary_source
+
+    masked = DEFAULT_COMPILER.compile(
+        CompileRequest(
+            arrangement=_row_arrangement,
+            application=_masked_row_normalize,
+            tensors=(Tensor(2, other=float("-inf")), Tensor(2)),
+            backend="triton",
+            tensor_dtypes={"x": "float32", "out": "float32"},
+        )
+    )
+    assert (
+        masked.artifact.metadata["ssa_metadata"]["schedule"]["reduction"]["mode"]
+        == "row-vector"
+    )
+    assert "tl.max(" in masked.artifact.primary_source
+    assert "tl.sum(" in masked.artifact.primary_source
 
     mixed = DEFAULT_COMPILER.compile(
         CompileRequest(
@@ -397,6 +423,13 @@ def test_triton_row_vector_reduction_runtime(device, tmp_path):
             WIDTH=7,
         )
 
+    with pytest.raises(ValueError, match="value and store shapes do not match"):
+        normalize(
+            torch.randn((37, 127), device=device),
+            torch.empty((37, 126), device=device),
+            WIDTH=127,
+        )
+
     too_wide = torch.empty((1, TOO_WIDE), device=device)
     reduced = torch.empty((1,), device=device)
 
@@ -502,3 +535,36 @@ def test_broadcast_load_pointer_matches_reduction_mask():
     pointer, masked_load = load.split(", mask=", 1)
     assert "0 * (offsets)" in pointer
     assert "offsets" in masked_load.split(", other=", 1)[0]
+
+
+@pytest.mark.parametrize(
+    ("source_shape", "application_shape", "expected"),
+    (
+        (("rows", "width"), ("rows", "width"), True),
+        (("rows", "width"), ("1", "width"), True),
+        (("rows", "width"), ("2", "width"), False),
+        (("rows", "width"), ("1", "other_width"), False),
+        (("batch", "rows", "width"), ("1", "rows", "width"), False),
+    ),
+)
+def test_row_tile_padding_only_accepts_single_row_same_width(
+    source_shape, application_shape, expected
+):
+    assert _row_tile_padding(source_shape, application_shape) is expected
+
+
+@pytest.mark.parametrize(
+    ("stored_shape", "target_shape", "expected"),
+    (
+        (("1", "width"), ("1", "width"), True),
+        (("1", "width"), ("1", "other_width"), True),
+        (("1", "127"), ("1", "width"), False),
+        (("1", "width"), ("2", "width"), False),
+        (("rows", "width"), ("rows", "width"), False),
+        (("1", "width"), ("width",), False),
+    ),
+)
+def test_row_vector_store_shape_compatibility_rejects_static_or_non_row_mismatch(
+    stored_shape, target_shape, expected
+):
+    assert _compatible_row_vector_store_shapes(stored_shape, target_shape) is expected

@@ -757,6 +757,15 @@ def _runtime_vector_validator(compilation):
     import sympy
 
     extent_expression = sympy.sympify(str(reduction["extent"]))
+    value_shape = tuple(
+        sympy.sympify(str(value)) for value in reduction.get("value_shape", ())
+    )
+    output_names = tuple(compilation.launch_abi.outputs)
+    input_names = tuple(
+        name
+        for name in compilation.launch_abi.public_args
+        if name not in output_names
+    )
     program_constraints = tuple(
         (
             tuple(sympy.sympify(str(value)) for value in actual),
@@ -812,6 +821,26 @@ def _runtime_vector_validator(compilation):
             return int(resolved)
 
         extent = resolve(extent_expression)
+
+        for output_name in output_names:
+            output = public.get(output_name)
+            output_shape = getattr(output, "shape", None)
+            if output_shape is None or len(output_shape) != len(value_shape):
+                continue
+
+            input_shapes = tuple(
+                tuple(getattr(public.get(input_name), "shape", ()))
+                for input_name in input_names
+                if len(getattr(public.get(input_name), "shape", ()))
+                == len(output_shape)
+            )
+            if input_shapes and any(
+                tuple(output_shape) != shape for shape in input_shapes
+            ):
+                raise ValueError(
+                    "Triton row-vector reduction value and store shapes do not "
+                    "match; separate kernels are required."
+                )
 
         if limit is not None and extent > limit:
             block = 1 << (extent - 1).bit_length()

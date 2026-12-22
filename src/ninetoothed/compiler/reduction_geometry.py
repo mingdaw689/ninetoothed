@@ -22,10 +22,13 @@ def reduction_inputs_share_domain(operations, value_types, tensors):
             if attrs.get("source_ndim", tensor.ndim) == 0:
                 return frozenset()
 
-            if attrs.get("other") is not None and tuple(
-                map(str, attrs.get("source_shape", ()))
-            ) != tuple(map(str, attrs.get("application_shape", tensor.shape))):
-                return None
+            if attrs.get("other") is not None:
+                source_shape = tuple(map(str, attrs.get("source_shape", ())))
+                application_shape = tuple(
+                    map(str, attrs.get("application_shape", tensor.shape))
+                )
+                if not _row_tile_padding(source_shape, application_shape):
+                    return None
 
             layout = tensor.layout
 
@@ -105,4 +108,16 @@ def reduction_inputs_share_domain(operations, value_types, tensors):
         domains(op.operands[0]) is not None
         for op in operations
         if op.opcode.startswith("reduce.")
+    )
+
+
+def _row_tile_padding(source_shape, application_shape):
+    """Accept padding used by a one-row tile over a dense 2D source."""
+    if source_shape == application_shape:
+        return True
+
+    return (
+        len(source_shape) == len(application_shape) == 2
+        and application_shape[0] == "1"
+        and source_shape[1] == application_shape[1]
     )

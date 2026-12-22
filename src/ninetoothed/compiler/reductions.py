@@ -391,9 +391,8 @@ def _consumer_contract(
                     != tuple(str(dim) for dim in target_shape)
                     and not (
                         allow_single_row_broadcast
-                        and all(
-                            str(size) == "1"
-                            for size in (*stored_type.shape, *target_shape)
+                        and _compatible_row_vector_store_shapes(
+                            stored_type.shape, target_shape
                         )
                     )
                 ):
@@ -443,6 +442,30 @@ def _consumer_contract(
                 )
 
     return True, None
+
+
+def _compatible_row_vector_store_shapes(stored_shape, target_shape):
+    if len(stored_shape) != 2 or len(target_shape) != 2:
+        return False
+
+    stored = tuple(str(dim) for dim in stored_shape)
+    target = tuple(str(dim) for dim in target_shape)
+
+    if stored[0] != target[0] or stored[0] != "1":
+        return False
+
+    if stored[1] == target[1]:
+        return True
+
+    return not _static_integer(stored[1]) and not _static_integer(target[1])
+
+
+def _static_integer(value):
+    try:
+        int(str(value))
+    except (TypeError, ValueError):
+        return False
+    return True
 
 
 def _reachable_stores(
