@@ -787,6 +787,7 @@ def _schedule_contract(domains, rejections):
         "parallel_axes": domain.parallel_axes,
         "parallel_shape": domain.parallel_shape,
         "program_shape": domain.program_shapes[0],
+        "store_shape": domain.store_shapes[0],
         "program_constraints": domain.program_constraints,
         "reductions": tuple(item.result for item in live_domains),
     }

@@ -760,6 +760,22 @@ def _runtime_vector_validator(compilation):
     value_shape = tuple(
         sympy.sympify(str(value)) for value in reduction.get("value_shape", ())
     )
+    store_shape = tuple(
+        sympy.sympify(str(value)) for value in reduction.get("store_shape", ())
+    )
+    reduction_axis = int(reduction.get("axis", 0))
+    normalized_axis = (
+        reduction_axis
+        if reduction_axis >= 0
+        else len(value_shape) + reduction_axis
+    )
+    full_domain_store = (
+        len(value_shape) == len(store_shape)
+        and 0 <= normalized_axis < len(value_shape)
+        and _dynamic_shape_dimensions_can_match(
+            value_shape[normalized_axis], store_shape[normalized_axis]
+        )
+    )
     output_names = tuple(compilation.launch_abi.outputs)
     input_names = tuple(
         name
@@ -825,7 +841,11 @@ def _runtime_vector_validator(compilation):
         for output_name in output_names:
             output = public.get(output_name)
             output_shape = getattr(output, "shape", None)
-            if output_shape is None or len(output_shape) != len(value_shape):
+            if (
+                not full_domain_store
+                or output_shape is None
+                or len(output_shape) != len(value_shape)
+            ):
                 continue
 
             input_shapes = tuple(
@@ -869,6 +889,18 @@ def _runtime_vector_validator(compilation):
         last_values = values
 
     return validate
+
+
+def _dynamic_shape_dimensions_can_match(left, right):
+    if str(left) == str(right):
+        return True
+
+    try:
+        int(str(left))
+        int(str(right))
+    except (TypeError, ValueError):
+        return True
+    return False
 
 
 def _aot_materialize(compilation, *, output_dir):
